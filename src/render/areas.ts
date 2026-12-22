@@ -26,10 +26,10 @@ export const MOODS: readonly Mood[] = [
     lamp: 0xff9a4a, lantern: 3.5, rim: 0xc4d4d4, rimPower: 0.5, mote: 0xd8d8cc, moteRise: -0.35, grade: { lift: 0x0a1416, gain: 0xfff6e6, sat: 0.82 },
   },
   { // ハルムの下町: 青い夜と、窓の灯
-    fog: 0x25344f, fogDensity: 0.019, skyTop: 0x060a16, skyLow: 0x334866,
+    fog: 0x2f4366, fogDensity: 0.023, skyTop: 0x060a16, skyLow: 0x334866,
     key: 0xa9c4ff, keyPower: 3.4, keyDir: [0.35, 0.6, -0.72],
-    hemiSky: 0x5c7cb4, hemiGround: 0x1c1c2c, hemi: 2.0,
-    floor: 0x666a78, stone: 0x5d606e, wet: 1, abyss: 0x35507d, abyssPower: 0.28,
+    hemiSky: 0x6484bc, hemiGround: 0x26242e, hemi: 3.5,
+    floor: 0x6c7080, stone: 0x858a9c, wet: 1, abyss: 0x35507d, abyssPower: 0.28,
     disc: { color: 0xf2ecd8, size: 0.17, power: 1.15, eclipse: false, dir: [0.13, 0.3, -1] },
     lamp: 0xffa040, lantern: 6, rim: 0x86aaff, rimPower: 0.9, mote: 0x9db4e0, moteRise: -0.5, grade: { lift: 0x050816, gain: 0xf2f4ff, sat: 1.0 },
   },
@@ -269,12 +269,49 @@ function town(side: Side, v: number): SidePiece {
     if (y + 2 > h) continue;
     g.lancet(1.15, 2.15, 0.24, [x(f - 0.02), y - 0.12, -z], { r: [0, Math.PI / 2, 0], c: shade(r, 1.05) });
     const on = r() < 0.24;
-    const pane = on ? lit : g;
-    pane.lancet(0.8, 1.75, 0.28, [x(f - 0.04), y + 0.05, -z], { r: [0, Math.PI / 2, 0], c: on ? 0xffffff : 0x14151c });
+    g.lancet(0.8, 1.75, 0.28, [x(f - 0.04), y + 0.05, -z], { r: [0, Math.PI / 2, 0], c: 0x0b0b10 });
     any ||= on;
-    g.box(0.34, 1.7, 0.06, [x(f - 0.06), y + 0.85, -z], { c: 0x15151b });
-    g.box(0.34, 0.05, 0.85, [x(f - 0.06), y + 0.7, -z], { c: 0x15151b });
+    // 鉛の桟で組んだ小窓。灯は下ほど明るく、硝子は一枚ずつ色が違う
+    const drape = r() < 0.6 ? 0.1 + r() * 0.12 : 0;
+    for (let row = 0; row < 9; row++) for (let col = 0; col < 4; col++) {
+      const w = -0.3 + col * 0.2, u = 0.17 + row * 0.187, top = 1.75 - 2.1 * Math.abs(w) ** 1.25;
+      if (u + 0.07 > top) continue;
+      const near = Math.exp(-((w * 1.5) ** 2 + (u - 0.45) ** 2 * 1.1) * 1.5), k = (0.05 + near * 1.5) * (0.62 + r() * 0.6) * (Math.abs(w) > 0.4 - drape ? 0.3 : 1);
+      if (on) lit.box(0.02, 0.165, 0.176, [x(f - 0.185), y + 0.05 + u, -z + w], { c: new THREE.Color(k * 1.15, k * (0.62 + r() * 0.16), k * (0.2 + r() * 0.16)) });
+      else g.box(0.02, 0.165, 0.176, [x(f - 0.185), y + 0.05 + u, -z + w], { c: new THREE.Color(0.1, 0.12, 0.17).multiplyScalar(0.6 + r() * 1.1) });
+    }
+    g.box(0.36, 0.14, 1.3, [x(f - 0.08), y - 0.16, -z], { c: shade(r, 0.95) }); // 窓台
+    if (y > 3 && r() < 0.55) for (const q of [-1, 1]) { // 傾いだ鎧戸
+      const open = 0.25 + r() * 0.5;
+      g.box(0.05, 1.45, 0.44, [x(f - 0.24 - Math.sin(open) * 0.2), y + 0.8, -z + q * (0.72 + Math.cos(open) * 0.1)], { r: [0, q * side * open, (r() - 0.5) * 0.05], c: 0x5e4e40 });
+      for (let i = 0; i < 6; i++) g.box(0.02, 0.05, 0.36, [x(f - 0.29 - Math.sin(open) * 0.2), y + 0.24 + i * 0.22, -z + q * (0.72 + Math.cos(open) * 0.1)], { r: [0, q * side * open, 0], c: 0x7c6856 });
+    }
   }
+  // 隅石、軒の持ち送り、二階を渡る梁
+  for (let i = 0; i < Math.floor(h / 0.46); i++) for (const z of [0.12, L - 0.12]) g.box(0.12, 0.38, i % 2 ? 0.5 : 0.36, [x(f - 0.19), 0.26 + i * 0.46, -z], { c: shade(r, 0.98), rough: 0.012 });
+  for (let i = 0; i < 11; i++) g.box(0.3, 0.3, 0.17, [x(f - 0.42), h - 0.34, -0.35 - i * ((L - 0.7) / 10)], { c: shade(r, 0.86) });
+  if (v === 1 || v === 2) {
+    const wood = 0x54443a;
+    g.box(0.14, 0.2, L - 0.5, [x(f - 0.08), 3.62, -L / 2], { c: wood });
+    for (const z of [0.55, 3.1, L - 0.55]) g.box(0.12, h - 3.9, 0.2, [x(f - 0.07), (h + 3.5) / 2, -z], { c: wood });
+    for (const [z, q] of [[0.95, 1], [L - 0.95, -1]] as const) g.box(0.1, 1.5, 0.15, [x(f - 0.06), h - 1.0, -z], { r: [q * 0.62, 0, 0], c: wood });
+  }
+  // 雨樋
+  g.cyl(0.07, 0.07, h - 0.2, 7, [x(f - 0.16), h / 2, -0.62], { c: 0x24262c });
+  for (const y of [0.9, 2.7, 4.6]) if (y < h - 0.4) g.box(0.1, 0.07, 0.24, [x(f - 0.12), y, -0.62], { c: 0x1c1c22 });
+  // 路肩に積まれた物。棺、樽、木箱
+  const coffin = (z: number, tilt: number, turnY: number): void => {
+    for (const [w, y0, y1] of [[0.62, 1.2, 1.62], [0.72, 0.8, 1.22], [0.58, 0.4, 0.82], [0.44, 0, 0.42]] as const) g.box(0.34, y1 - y0, w, [x(f - 0.42 + (y0 + y1) * 0.5 * tilt), 0.12 + (y0 + y1) / 2, z], { r: [0, turnY, side * -tilt], c: 0x8a6c50, rough: 0.01 });
+    g.box(0.05, 0.95, 0.07, [x(f - 0.62 + 0.95 * tilt), 1.05, z], { r: [0, 0, side * -tilt], c: 0xa8a294 }).box(0.05, 0.07, 0.36, [x(f - 0.62 + 1.2 * tilt), 1.28, z], { r: [0, 0, side * -tilt], c: 0xa8a294 });
+  };
+  if (v === 3) { coffin(-1.2, 0.16, 0); coffin(-2.05, 0.2, 0.1); coffin(-5.2, 0.14, -0.08); }
+  if (v === 1 || v === 3) for (const [z, y] of [[3.1, 0], [3.62, 0], [3.36, 0.72]] as const) {
+    const n = v === 3 ? f - 0.55 : E + 0.42, q = [[0.17, 0], [0.22, 0.12], [0.245, 0.35], [0.22, 0.58], [0.17, 0.7], [0, 0.7]].map(([a, b]) => new THREE.Vector2(a, b));
+    if (y && v === 1) continue;
+    g.add(new THREE.LatheGeometry(q, 14), [x(n), 0.07 + y, -z], { c: 0x8c6e52 });
+    for (const b of [0.14, 0.54]) g.cyl(0.24, 0.24, 0.05, 14, [x(n), 0.07 + y + b, -z], { c: 0x5a5a62 });
+  }
+  if (v === 0) for (const [z, y, a] of [[3.0, 0.32, 0.2], [3.6, 0.3, -0.15], [3.2, 0.86, 0.5]] as const) { g.box(0.52, 0.5, 0.52, [x(E + 0.42), y, -z], { r: [0, a, 0], c: 0x8e7054, rough: 0.012 }); for (const q of [-0.2, 0.2]) g.box(0.55, 0.07, 0.55, [x(E + 0.42), y + q, -z], { r: [0, a, 0], c: 0x6a5440 }); }
   // 鉄柵
   for (let i = 0; i < 12; i++) {
     const z = 0.3 + (i * L) / 12;

@@ -48,7 +48,7 @@ export class Sprites {
             vec3 up = (viewMatrix * vec4(0.,1.,0.,0.)).xyz;
             mv.xyz += vec3(q.x,0.,0.) + up*(q.y + aSize.y*.8);
           } else mv.xy += mat2(c,s,-s,c)*q;
-          float d = -mv.z; vFade = exp(-uFog*uFog*d*d) * smoothstep(.3,1.6,d);
+          float d = -mv.z; vFade = exp(-uFog*uFog*d*d) * (aMeta.x > 2.5 && aMeta.x < 3.5 ? smoothstep(.3,1.6,d) : smoothstep(1.1,3.6,d)); // 目の前を横切る粒が画面を覆わないように
           vCol = aCol; gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `

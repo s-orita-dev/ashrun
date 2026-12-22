@@ -1,19 +1,20 @@
 // 耳の代わりに、実際に出る音を録って確かめる(音割れ、音量、帯域の偏り、無音、周波数の絵)。
-// 使い方: node tools/listen.mjs [録音を残すフォルダ]
+// 使い方: node tools/listen.mjs [録音を残すフォルダ] [--area=1]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-const out = process.argv[2];
+const args = process.argv.slice(2), out = args.find((a) => !a.startsWith('--')), area = Number(args.find((a) => a.startsWith('--area='))?.slice(7) ?? 0);
 if (out) mkdirSync(out, { recursive: true });
 const b = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--autoplay-policy=no-user-gesture-required'] });
 const PARTS = { road1: '', road3: 'r.level.lamps.length===3&&r.s>r.level.lamps[2]+31*6.2', boss1: 'r.boss&&r.beat>=r.boss.origin-4', boss2: 'r.boss&&r.boss.phase===2&&r.beat>=r.boss.origin-2' };
 await Promise.all(Object.entries(PARTS).map(async ([name, skip]) => {
   const p = await b.newPage({ viewport: { width: 480, height: 270 } });
   p.on('pageerror', (e) => { console.log(name, '画面の誤り', e.message); process.exit(1); }); // 誤りが出たら録っても無駄なので、すぐ止める
-  await p.addInitScript(() => localStorage.setItem('knell.save.v1', JSON.stringify({ v: 1, taught: true, volume: 0.8 })));
+  await p.addInitScript((unlocked) => localStorage.setItem('knell.save.v1', JSON.stringify({ v: 1, taught: true, volume: 0.8, unlocked })), area);
   await p.goto('http://localhost:5199/');
   await p.waitForSelector('#title.on', { timeout: 40000 });
   await p.waitForFunction(() => window.knell.sound.bank?.swell, null, { timeout: 30000 });
   await p.keyboard.press('Space');
+  if (area) { await p.waitForSelector('#rest.on'); await p.waitForTimeout(600); await p.locator('#rest .nav', { hasText: 'はじめから' }).click(); }
   await p.waitForSelector('#hud.on');
   const r = await p.evaluate(async (skip) => {
     const { Pilot, PERFECT } = await import('/tests/bot.ts');

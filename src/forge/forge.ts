@@ -5,6 +5,7 @@ import type { Order, Reply, Task } from './work.ts';
 
 /** 終わった順に done へ渡す。全部済むと解決する */
 export async function forge(tasks: readonly Task[], detail: number, done: (t: Task, out: unknown) => void): Promise<void> {
+  if (!tasks.length) return;
   const left = tasks.map((t, id) => ({ ...t, id }) as Task & { id: number }), open = new Set(left.map((t) => t.id));
   const finish = (id: number, out: unknown): void => { if (open.delete(id)) done(tasks[id]!, out); };
   const team: Worker[] = [];

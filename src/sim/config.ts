@@ -8,7 +8,7 @@ export const CORNER_R = BEAT_M / (Math.PI / 2); // 角はちょうど1拍で曲�
 export const TICK = 1 / 120;
 export const AREA_COUNT = 3;
 /** いま遊べる区域の数。次の面を開けるときは、ここを増やすだけでよい */
-export const OPEN_AREAS = 1;
+export const OPEN_AREAS = 2;
 export const AREA_BPM = [112, 126, 140] as const;
 export const CYCLE_BPM = 5;
 

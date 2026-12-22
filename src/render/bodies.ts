@@ -67,6 +67,8 @@ function torso(look: Look, w: number): Draft {
       return v + noise(x * 34, y * 34, z * 34) * 0.0018;
     };
     add(d, 'skin').carve(flesh, [-0.28, -0.12, -0.15], [0.28, 0.7, 0.16], 0.0072, { c: FLESH });
+    const neck = cap([0, 0.56, 0.012], [0, 0.64, -0.016], 0.04, 0.038);
+    add(d, 'steel').carve(plate(neck, (_x, y, z) => 0.013 + 0.004 * gauss(Math.abs(y - 0.6 + z * 0.3) - 0.017, 0.004), (_x, y, z) => Math.abs(y - 0.6 + z * 0.3) - 0.021, 0.004), [-0.09, 0.54, -0.1], [0.09, 0.66, 0.1], 0.0062, { c: 0x6e5a4c });
     const band: F = (x, y, z) => Math.abs(y - 0.43 - x * 0.78 - noise(x * 11, 3, z * 11) * 0.035) - 0.07 - 0.02 * noise(x * 40, y * 5, z * 40);
     add(d, 'cloth').carve(plate(body, (x, y, z) => 0.0135 + 0.0085 * fold((y - x * 0.75) * 62 + noise(x * 9, y * 9, z * 9) * 2.4) + noise(x * 9, y * 9, z * 9) * 0.008, band), [-0.27, 0.12, -0.17], [0.27, 0.7, 0.18], 0.0078);
     add(d, 'leather').carve(plate(body, 0.013, (x, y, z) => Math.abs(y + 0.005 - 0.01 * Math.sin(x * 20)) - 0.012 + 0.003 * Math.sin((x + z) * 160)), [-0.16, -0.05, -0.14], [0.16, 0.05, 0.14], 0.0065, { c: 0x6a5a44 });
@@ -272,11 +274,20 @@ function fist(s: number, b: number, thin: boolean): F {
   }
   return uni(0.007, slab([s * 0.012 * k, -0.3, 0], [0.018 * k, 0.034 * k, 0.043 * k], 0.016 * k), cap([s * 0.004, -0.282, -0.045 * k], [s * -0.034 * k, -0.292, -0.036 * k], 0.0135 * k, 0.012 * k), ...fs);
 }
+/** 皮のすぐ下を縦に走る筋。上下でゆるくねじれる */
+const sinew = (x: number, y: number, z: number, n: number): number => fold(Math.atan2(x, z) * n * 0.5 + y * 6 + noise(x * 6, y * 5, z * 6) * 1.4);
+/** ぼろ布を斜めに巻き付ける。端はほつれる */
+function rag(g: Geo, f: F, y0: number, half: number, lo: V3, hi: V3, seed: number): void {
+  g.carve(plate(f, (x, y, z) => 0.006 + 0.0065 * Math.sqrt(Math.abs(Math.sin((y + Math.atan2(z, x) * 0.009) * 105 + seed))) + noise(x * 24 + seed, y * 24, z * 24) * 0.0042,
+    (x, y, z) => Math.abs(y - y0 + noise(x * 13 + seed, 2, z * 13) * 0.016) - half - noise(x * 60, seed, z * 60) * 0.012), lo, hi, 0.0062, { c: 0xcbb9a0 });
+}
 function arm(look: Look, s: number, b: number): Draft {
   const d: Draft = {}, lo: V3 = [-0.11 * b, -0.4, -0.11 * b], hi: V3 = [0.11 * b, 0.09, 0.11 * b];
   if (look === 'thrall') {
     const f = uni(0.022, cap([0, 0.01, 0], [0, -0.3, 0], 0.026, 0.02), ell([s * 0.006, -0.035, 0], [0.041, 0.055, 0.042]), ell([0, -0.14, -0.013], [0.026, 0.075, 0.024]), ell([0, -0.15, 0.014], [0.024, 0.08, 0.022]), ell([0, -0.298, 0.008], [0.03, 0.026, 0.029]));
-    add(d, 'skin').carve((x, y, z) => f(x, y, z) + noise(x * 40, y * 26, z * 40) * 0.002, lo, hi, 0.0068, { c: FLESH });
+    const flesh: F = (x, y, z) => { const v = f(x, y, z); return v > 0.03 ? v : v + sinew(x, y, z, 3) * 0.0042 * gauss(y + 0.17, 0.12) + noise(x * 40, y * 26, z * 40) * 0.0026; };
+    add(d, 'skin').carve(flesh, lo, hi, 0.0056, { c: FLESH });
+    if (s > 0) rag(add(d, 'cloth'), f, -0.135, 0.05, lo, hi, 0);
     return d;
   }
   // 三角筋から肘へ細る腕に、刺し縫いの袖
@@ -302,7 +313,14 @@ function fore(look: Look, s: number, b: number): Draft {
   const d: Draft = {}, thin = look === 'thrall', lo: V3 = [-0.11 * b, -0.32 - 0.06 * b, -0.11 * b], hi: V3 = [0.11 * b, 0.05, 0.11 * b];
   if (thin) {
     const f = uni(0.014, cap([s * 0.008, 0, 0.004], [s * 0.01, -0.262, 0], 0.017, 0.0125), cap([-s * 0.008, 0, -0.004], [-s * 0.008, -0.262, 0], 0.017, 0.0115), ell([0, -0.075, -0.004], [0.029, 0.075, 0.027]), fist(s, 1, true));
-    add(d, 'skin').carve((x, y, z) => f(x, y, z) + noise(x * 44, y * 30, z * 44) * 0.0016, lo, hi, 0.0056, { c: FLESH });
+    add(d, 'skin').carve((x, y, z) => { const v = f(x, y, z); return v > 0.03 ? v : v + sinew(x, y, z, 4) * 0.0034 * gauss(y + 0.12, 0.1) + noise(x * 44, y * 30, z * 44) * 0.0022; }, lo, hi, 0.005, { c: FLESH });
+    if (s < 0) rag(add(d, 'cloth'), f, -0.15, 0.085, lo, hi, 5);
+    const iron = add(d, 'steel');
+    iron.carve(plate(f, (_x, y) => 0.009 + 0.004 * gauss(Math.abs(y + 0.232) - 0.016, 0.004), (_x, y) => Math.abs(y + 0.232) - 0.019, 0.004), lo, hi, 0.0056, { c: 0x6e5a4c });
+    for (let i = 0; i < 4; i++) { // 千切れた鎖が手首から垂れる
+      const t = new THREE.TorusGeometry(0.0125, 0.0036, 6, 12); t.scale(0.72, 1.25, 1); if (i % 2) t.rotateY(Math.PI / 2);
+      iron.add(t, [s * 0.034, -0.262 - i * 0.0245, 0.012], { c: 0x6a5648 });
+    }
     return d;
   }
   const flesh = uni(0.025, cap([0, 0, 0], [0, -0.27, 0], 0.04 * b, 0.03 * b), ell([s * 0.004, -0.075, 0], [0.05 * b, 0.095, 0.048 * b]));
@@ -329,7 +347,7 @@ function leg(look: Look, b: number): Draft {
   const d: Draft = {}, lo: V3 = [-0.13 * b, -0.56, -0.14 * b], hi: V3 = [0.13 * b, 0.1, 0.13 * b];
   if (look === 'thrall') {
     const f = uni(0.028, cap([0, 0, 0], [0, -0.45, 0], 0.044, 0.026), ell([0, -0.15, -0.016], [0.044, 0.13, 0.038]), ell([0, -0.18, 0.018], [0.036, 0.13, 0.032]), ell([0, -0.46, -0.01], [0.036, 0.036, 0.037]));
-    add(d, 'skin').carve((x, y, z) => f(x, y, z) + 0.003 * fold(Math.atan2(x, z) * 3 + y * 5) * gauss(y + 0.2, 0.12) + noise(x * 40, y * 28, z * 40) * 0.002, lo, hi, 0.0078, { c: FLESH });
+    add(d, 'skin').carve((x, y, z) => f(x, y, z) + sinew(x, y, z, 3) * 0.006 * gauss(y + 0.22, 0.13) + noise(x * 40, y * 28, z * 40) * 0.0028, lo, hi, 0.0066, { c: FLESH });
     return d;
   }
   const flesh = uni(0.045, cap([0, 0, 0], [0, -0.46, 0], 0.074 * b, 0.048 * b), ell([0, -0.16, -0.016], [0.08 * b, 0.15, 0.076 * b]), ell([0, -0.19, 0.022], [0.07 * b, 0.14, 0.064 * b]));
@@ -352,7 +370,8 @@ function shin(look: Look, s: number, b: number): Draft {
   if (thin) {
     const toes = [0, 1, 2, 3, 4].map((i) => cap([s * (-0.022 + i * 0.0115), -0.474, -0.085 + i * 0.004], [s * (-0.024 + i * 0.0135), -0.483, -0.135 + i * 0.011], 0.0085, 0.007));
     const f = uni(0.014, uni(0.022, cap([0, 0, -0.006], [0, -0.43, 0], 0.027, 0.0165), ell([0, -0.12, 0.018], [0.029, 0.095, 0.028]), ell([0, -0.005, -0.01], [0.034, 0.032, 0.034]), mirror(ell([0.02, -0.425, 0.006], [0.0125, 0.0145, 0.014])), cap([0, -0.45, 0.032], [0, -0.468, -0.085], 0.021, 0.019)), ...toes);
-    add(d, 'skin').carve((x, y, z) => Math.max(f(x, y, z) - 0.005 * gauss(x, 0.007) * (z < 0 && y > -0.4 ? 1 : 0) + noise(x * 40, y * 28, z * 40) * 0.0018, sole - y), lo, hi, 0.0068, { c: FLESH });
+    add(d, 'skin').carve((x, y, z) => Math.max(f(x, y, z) - 0.005 * gauss(x, 0.007) * (z < 0 && y > -0.4 ? 1 : 0) + sinew(x, y, z, 3) * 0.004 * gauss(y + 0.16, 0.1) + noise(x * 40, y * 28, z * 40) * 0.0024, sole - y), lo, hi, 0.006, { c: FLESH });
+    rag(add(d, 'cloth'), f, s > 0 ? -0.24 : -0.33, s > 0 ? 0.13 : 0.06, lo, hi, 9);
     return d;
   }
   const calf = uni(0.03, cap([0, 0, 0], [0, -0.42, 0.002], 0.052 * b, 0.034 * b), ell([0, -0.13, 0.022 * b], [0.052 * b, 0.105, 0.05 * b]));
@@ -400,11 +419,11 @@ export function beastBody(kind: BeastKind): Record<BeastPart, Part> {
   const fur = (f: F, amp: number, dir: V3 = [0, 0.2, 1]): F => (x, y, z) => { // 毛並みに沿って伸びた細かな凹凸
     const d = f(x, y, z);
     if (d > 0.06) return d - amp;
-    return d + (noise(x * 34 - dir[0] * 20 * x, y * 34, z * (34 - 24 * dir[2])) * 0.7 + noise(x * 70, y * 70, z * 24) * 0.4) * amp;
+    return d + (noise(x * 34 - dir[0] * 20 * x, y * 34, z * (34 - 24 * dir[2])) * 0.7 + noise(x * 70, y * 70, z * 24) * 0.4) * amp + (lean ? 0.0055 * fold(Math.atan2(x, y) * 2.2 + z * 11 + noise(x * 5, y * 5, z * 5) * 2) * (d < 0.03 ? 1 : 0) : 0);
   };
   const A = lean ? 0.007 : 0.017;
   const one = (g: Geo): Part => ({ cloth: g.build() });
-  const shag = (g: Geo, n: number, at: (i: number) => { p: V3; q: V3 }, r: number): Geo => { for (let i = 0; i < n; i++) { const { p, q } = at(i); g.limb([p, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + 0.025, (p[2] + q[2]) / 2], q], r, 0.002, { c: 0xb8b0a8 }); } return g; };
+  const shag = (g: Geo, n: number, at: (i: number) => { p: V3; q: V3 }, r: number): Geo => { for (let i = 0; i < n; i++) { const { p, q } = at(i); g.limb([p, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + Math.min(0.025, r * 1.6), (p[2] + q[2]) / 2], q], r, Math.min(0.002, r * 0.3), { c: 0xb8b0a8 }); } return g; };
   const rnd = (i: number, k: number): number => (Math.sin(i * 12.9898 + k * 78.233) * 43758.5453 % 1 + 1) % 1;
   const loin = uni(0.08, ell([0, 0.0, 0.42], [0.145, 0.175, 0.24]), cap([0, 0.02, -0.18], [0, 0.0, 0.42], 0.15, lean ? 0.098 : 0.125), mirror(ell([0.1, -0.05, 0.5], [0.075, 0.15, 0.13])), cap([0, 0.13, -0.2], [0, 0.14, 0.6], 0.03));
   const chest = uni(0.07, ell([0, -0.01, 0.0], [0.185, 0.245, 0.29]), mirror(ell([0.13, 0.03, -0.06], [0.085, 0.17, 0.13])), cap([0, 0.17, -0.12], [0, 0.16, 0.2], 0.06));
@@ -412,12 +431,18 @@ export function beastBody(kind: BeastKind): Record<BeastPart, Part> {
   const skull = uni(0.045, cap([0, -0.01, 0.06], [0, 0.12, -0.24], lean ? 0.165 : 0.15, lean ? 0.118 : 0.105), ell([0, 0.17, -0.34], [0.098, 0.09, 0.12]), cap([0, 0.145, -0.44], [0, 0.105, -0.68], 0.058, 0.036), mirror(cap([0.05, 0.215, -0.38], [0.07, 0.2, -0.3], 0.024)), mirror(ell([0.066, 0.13, -0.36], [0.045, 0.055, 0.07])));
   const face = cut(skull, uni(0, mirror(ell([0.07, 0.19, -0.448], [0.02, 0.014, 0.03])), slab([0, 0.066, -0.6], [0.05, 0.012, 0.14], 0.005), mirror(ell([0.016, 0.118, -0.712], [0.008, 0.007, 0.014]))), 0.01);
   const neck = new Geo().carve(fur(face, A * 0.7), [-0.2, -0.16, -0.76], [0.2, 0.32, 0.22], 0.0115);
-  for (const s of [-1, 1]) neck.carve(turn([s * 0.075, 0.27, -0.27], [1.0, 0, -s * 0.45], cut(ell([0, 0.035, 0], [0.034, 0.075, 0.018]), ell([0, 0.035, -0.018], [0.02, 0.055, 0.014]))), [s * 0.075 - 0.12, 0.18, -0.42], [s * 0.075 + 0.12, 0.46, -0.14], 0.0095);
+  for (const s of [-1, 1]) neck.carve(uni(0.012, turn([s * 0.07, 0.222, -0.255], [1.0, 0, -s * 0.5], cut(uni(0.02, ell([0, 0.03, 0], [0.036, 0.06, 0.018]), cap([0, 0.04, 0], [0, 0.115, 0.006], 0.022, 0.004)), ell([0, 0.045, -0.018], [0.02, 0.055, 0.014]))), ell([s * 0.066, 0.215, -0.262], [0.034, 0.026, 0.036])), [s * 0.07 - 0.12, 0.16, -0.42], [s * 0.07 + 0.12, 0.44, -0.1], 0.0085);
   const chestG = new Geo().carve(ribs, [-0.26, -0.3, -0.36], [0.26, 0.28, 0.36], 0.0135);
-  const loinG = new Geo().carve(fur(loin, A), [-0.24, -0.28, -0.36], [0.24, 0.24, 0.72], 0.0135);
+  const loinG = new Geo().carve(lean ? (x, y, z) => fur(loin, A)(x, y, z) - 0.008 * gauss(x, 0.014) * (y > 0 ? 0.35 + 0.65 * Math.abs(Math.sin(z * 34)) : 0) + 0.012 * gauss(y + 0.02, 0.05) * gauss(z - 0.13, 0.09) : fur(loin, A), [-0.24, -0.28, -0.36], [0.24, 0.24, 0.72], 0.0135);
   const N = lean ? 70 : 120, len = lean ? 0.13 : 0.24;
-  shag(chestG, N, (i) => { const a = (rnd(i, 1) - 0.5) * 3.4, z = -0.26 + rnd(i, 2) * 0.5, k = 0.92 - Math.abs(z) * 0.5; const p: V3 = [Math.sin(a) * 0.19 * k, Math.cos(a) * 0.235 * k, z]; return { p, q: [p[0] * 1.3, p[1] * 1.12 + 0.02, z + len * (0.7 + rnd(i, 3) * 0.7)] }; }, lean ? 0.011 : 0.017);
+  shag(chestG, lean ? 110 : N, (i) => { const a = (rnd(i, 1) - 0.5) * 3.4, z = -0.26 + rnd(i, 2) * 0.5, k = 0.92 - Math.abs(z) * 0.5; const p: V3 = [Math.sin(a) * 0.19 * k, Math.cos(a) * 0.235 * k, z]; return { p, q: [p[0] * (lean ? 1.1 : 1.3), p[1] * (lean ? 1.04 : 1.12) + (lean ? 0 : 0.02), z + len * (0.7 + rnd(i, 3) * 0.7)] }; }, lean ? 0.0062 : 0.017);
   shag(neck, lean ? 50 : 70, (i) => { const a = (rnd(i, 5) - 0.5) * 4.4, k = rnd(i, 6); const p: V3 = [Math.sin(a) * 0.11, 0.08 + Math.cos(a) * 0.1 - k * 0.05, -0.18 + k * 0.18]; return { p, q: [p[0] * 1.7, p[1] + Math.cos(a) * 0.06, p[2] + 0.2 + rnd(i, 7) * 0.12] }; }, 0.015);
+  if (lean) { // 痩せた体に、まだらに残った短い毛
+    shag(chestG, 260, (i) => { const a = (rnd(i, 11) - 0.5) * 4.6, z = -0.24 + rnd(i, 12) * 0.5, k = Math.sqrt(Math.max(0.1, 1 - (z / 0.31) ** 2)); const p: V3 = [Math.sin(a) * 0.186 * k, -0.01 + Math.cos(a) * 0.243 * k, z]; return { p, q: [p[0] * 1.03, p[1] * 1.0 - 0.012, z + 0.06 + rnd(i, 13) * 0.05] }; }, 0.0036);
+    shag(loinG, 240, (i) => { const a = (rnd(i, 14) - 0.5) * 4.2, z = -0.14 + rnd(i, 15) * 0.74, h = z > 0.25 ? 0.165 : 0.125 + Math.max(0, 0.02 - z) * 0.12; const p: V3 = [Math.sin(a) * h * 0.86, 0.01 + Math.cos(a) * h, z]; return { p, q: [p[0] * 1.03, p[1] * 1.0 - 0.012, z + 0.06 + rnd(i, 16) * 0.05] }; }, 0.0036);
+    shag(loinG, 44, (i) => { const z = -0.2 + (i / 44) * 0.82; return { p: [(rnd(i, 17) - 0.5) * 0.04, 0.15, z], q: [(rnd(i, 18) - 0.5) * 0.06, 0.155 + rnd(i, 19) * 0.02, z + 0.12] }; }, 0.0055);
+    shag(neck, 170, (i) => { const a = (rnd(i, 21) - 0.5) * 4.8, k = rnd(i, 22), R = 0.165 - k * 0.05; const p: V3 = [Math.sin(a) * R, -0.01 + k * 0.12 + Math.cos(a) * R, 0.04 - k * 0.26]; return { p, q: [p[0] * 1.06, p[1] + Math.cos(a) * 0.004 - 0.014, p[2] + 0.07 + rnd(i, 23) * 0.05] }; }, 0.0038);
+  }
   const foreUp = uni(0.04, cap([0, 0.06, 0], [0, -0.36, 0.015], 0.085, 0.043), ell([0, -0.08, 0.01], [0.068, 0.15, 0.095]));
   const foreLow = uni(0.025, cap([0, 0, 0], [0, -0.35, -0.01], 0.044, 0.028), ell([0, -0.385, -0.045], [0.05, 0.028, 0.075]), ...[-1, 0, 1].map((i) => cap([i * 0.026, -0.385, -0.07], [i * 0.032, -0.393, -0.115], 0.017)));
   const hindUp = uni(0.05, cap([0, 0.05, 0], [0, -0.36, -0.02], 0.1, 0.045), ell([0, -0.1, 0.02], [0.075, 0.19, 0.125]));

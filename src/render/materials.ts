@@ -127,13 +127,17 @@ const BODY: Record<Kind, { color: string; rough: string; metal?: string; bump: s
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.95,.52,.44), smoothstep(.46,.68,tb.g)*.6);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.42,.46,.55), ve*.8);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.055,.028,.02), smoothstep(.22,.95,cav+(td.g-.5)*.5)*.82);
+        float pore = tri(vTP*13.,tn).g; diffuseColor.rgb *= .72 + pore*.56;
+        float cr = 1.-abs(tri(vTP*vec3(3.4,8.,3.4)+.6,tn).g*2.-1.); diffuseColor.rgb *= 1.-smoothstep(.9,1.,cr)*.42;
         diffuseColor.rgb += wr*vec3(.1,.085,.06);`,
     rough: 'roughnessFactor = clamp(.58 + (td.b-.5)*.5 + cav*.2, .28, 1.);',
-    bump: 'slopes(vTP*5.5, tn)*.5 + slopes(vTP*1.9, tn)*.34',
+    bump: 'slopes(vTP*5.5, tn)*.62 + slopes(vTP*1.9, tn)*.4 + slopes(vTP*vec3(9.,21.,9.), tn)*.34',
   },
   fur: {
-    color: `float st = tri(vec3(vTP.x*7.,vTP.y*7.,vTP.z*1.3),tn).g; diffuseColor.rgb *= .3+st*1.25; diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*.35, cav);`,
-    rough: 'roughnessFactor = .92;', bump: 'slopes(vec3(vTP.x*7.,vTP.y*7.,vTP.z*1.3), tn)*vec3(1.,1.,.2)*.9',
+    color: `float st = tri(vec3(vTP.x*7.,vTP.y*7.,vTP.z*1.3),tn).g; float bare = smoothstep(.6,.7, tri(vTP*1.05+.21,tn).r + (st-.5)*.16);
+        diffuseColor.rgb *= .22+st*1.4; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.15,.082,.066)*(.55+tri(vTP*6.,tn).g*.9), bare*.75);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*.3, cav);`,
+    rough: 'roughnessFactor = mix(.92,.55,bare);', bump: 'slopes(vec3(vTP.x*7.,vTP.y*7.,vTP.z*1.3), tn)*vec3(1.,1.,.2)*.9 + slopes(vec3(vTP.x*19.,vTP.y*19.,vTP.z*3.), tn)*vec3(1.,1.,.2)*.5',
   },
 };
 
@@ -191,6 +195,9 @@ export function surface(o: StoneOpt): THREE.MeshStandardMaterial {
           vec3 sl = ${body ? body.bump : 'slopes(vTP*uScale, tn)*fade + slopes(vTP*uScale*3.7+.19, tn)*fade*.6/(1.+vViewPosition.z*.12)'};
           sl -= tn*dot(sl,tn);
           normal = normalize(${o.local ? 'normalMatrix' : 'mat3(viewMatrix)'} * normalize(tn - sl)) * faceDirection; }`)
+      // 水たまりに映る月や灯が強すぎると、にじみが画面を覆う。照り返しだけに上限を設ける
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        ${body ? '' : 'reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(.85));'}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${o.local ? `totalEmissiveRadiance += uRim * ${o.kind === 'cloth' ? '.3' : '1.'} * pow(1.-clamp(dot(rimN, normalize(vViewPosition)),0.,1.), 2.6) * (.35+.65*smoothstep(-.2,.9,tn.y));` : ''}
         if (uDissolve > 0.) { float e = td.g*.6+tb.g*.4; totalEmissiveRadiance += vec3(3.,1.1,.35)*smoothstep(.1,.0,e-uDissolve*.95); }`);

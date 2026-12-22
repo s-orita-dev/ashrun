@@ -3,7 +3,7 @@ import { Sound } from './audio/audio.ts';
 import { SOUNDS } from './audio/samples.ts';
 import type { Take } from './audio/samples.ts';
 import { forge } from './forge/forge.ts';
-import { put } from './forge/stock.ts';
+import { has, put } from './forge/stock.ts';
 import type { Task } from './forge/work.ts';
 import { listen } from './input.ts';
 import { FAR, sideKey, VARIANTS } from './render/areas.ts';
@@ -62,15 +62,16 @@ let last: Parameters<typeof newRun>[0] = { area: save.unlocked };
 
 /** 暗転を挟んで場面を替える。連打で二重に走らないようにする */
 let switching = false;
-function curtain(then: () => void, ms = 420): void {
+function curtain(then: () => void, ms = 420, area = save.unlocked): void {
   if (switching) return;
   switching = true;
   fadeTo = 1;
-  setTimeout(() => {
-    then();
-    fadeTo = 0;
-    switching = false;
-  }, ms);
+  const dark = new Promise((r) => setTimeout(r, ms));
+  // 初めて入る区域の形は、暗い間に作り終える
+  void Promise.all([dark, forge(shapes(area), DETAIL.k, keep)])
+    .catch((e: unknown) => console.error('区域の形を先に作れなかったため、開くときに作ります', e))
+    .then(then)
+    .finally(() => { fadeTo = 0; switching = false; });
 }
 
 function begin(r: Run): void {
@@ -93,7 +94,7 @@ const depart = (o: Parameters<typeof newRun>[0]): void => {
   last = o;
   void sound.wake();
   sound.ui('ok');
-  curtain(() => begin(newRun(o)));
+  curtain(() => begin(newRun(o)), 420, o.area);
 };
 
 // ---- 走っているあいだの出来事 ----
@@ -153,7 +154,7 @@ function cleared(): void {
     const r = run;
     r.nextArea();
     openRest(r);
-  }, 900);
+  }, 900, wasLast ? run.area : run.area + 1);
 }
 
 // ---- 画面 ----
@@ -186,7 +187,7 @@ function openRest(next: Run | null): void {
   sound.startRest();
   drawRest();
   ui.show('rest');
-  if (next) ui.announce('LANTERN LIT', AREA_NAMES[area]!, '#ffb870', 3);
+  if (next) ui.announce('LANTERN LIT', AREA_NAMES[area]!, '#ffb870', 1.8);
 }
 function drawRest(focus?: StatId): void {
   const area = resting ? resting.area : save.unlocked;
@@ -195,7 +196,7 @@ function drawRest(focus?: StatId): void {
   if (save.grace) notes.push(`灯の加護　被ダメージ -${Math.round(save.grace * GRACE_STEP * 100)}%`);
   if (!notes.length) notes.push('遺灰を捧げて、レベルを上げる。');
   const go: HTMLButtonElement[] = [];
-  if (resting) go.push(nav('先へ進む', () => { const r = resting!; sound.ui('ok'); curtain(() => begin(r)); }));
+  if (resting) go.push(nav('先へ進む', () => { const r = resting!; sound.ui('ok'); curtain(() => begin(r), 420, r.area); }));
   else {
     if (save.shortcut) go.push(nav('霧の門の前から出発', () => depart({ area: save.unlocked, shortcut: true }), 'ボスのすぐ近く。遺物は一つだけ'));
     go.push(nav('はじめから出発', () => depart({ area: save.unlocked }), AREA_NAMES[save.unlocked]!));
@@ -340,7 +341,7 @@ function halfway(r: Result): void {
   persist();
   const more = nav(`${save.cycle + 1}周目へ`, toRest, '強さは引き継ぐ。曲も敵も速くなる');
   more.classList.add('first');
-  ui.fill('end', el('div', { class: 'in' }, el('p', {}, '番兵は膝をつき、鐘は止んだ。'), el('p', {}, '霧の先に、ハルムの灯が見える。門はまだ開かない。'),
+  ui.fill('end', el('div', { class: 'in' }, el('p', {}, '猟犬公は月へ一声吠え、霧にほどけた。'), el('p', {}, '石畳の果てに、カルドラ大聖堂の火が見える。門はまだ開かない。'),
     el('p', { class: 'note' }, `走った距離 ${num(r.distance)} m　集めた遺灰 ${num(r.ash)}　見切り ${num(r.perfects)}　スコア ${num(r.score)}`),
     el('div', { class: 'row' }, more, nav('結果を共有', openShare), nav('タイトルへ', () => curtain(openTitle)))));
   ui.show('end');
@@ -434,19 +435,28 @@ function advance(dt: number): void {
   }
 }
 
-/** 形と音を、手分けして先に作る。長くかかるものから配ると、早く片づく */
-async function prepare(): Promise<void> {
-  const area = save.unlocked, looks = (['giant', 'pilgrim', 'knight', 'thrall'] as const).filter((l) => l !== 'giant' || area === 0);
-  const tasks: Task[] = [
-    ...[...looks, ...(area === 2 ? ['king' as const] : [])].flatMap((l) => BODY_PARTS.map((n): Task => ({ job: 'bodyPart', args: [l, n] }))),
+const keyOf = (t: Task): string => (t.job === 'bodyPart' ? `body/${t.args[0]}/${t.args[1]}` : t.job === 'beastBody' ? `beast/${t.args[0]}` : t.job === 'makeSide' ? sideKey(t.args[0], t.args[1], t.args[2], t.args[3] ?? 1) : '');
+const keep = (t: Task, out: unknown): void => put(keyOf(t), out);
+/** その区域に要る形のうち、まだ作っていないもの。長くかかるものから配ると、早く片づく */
+function shapes(area: number): Task[] {
+  const looks = (['giant', 'king', 'pilgrim', 'knight', 'thrall'] as const).filter((l) => (l === 'giant' ? area === 0 : l === 'king' ? area === 2 : true));
+  const all: Task[] = [
+    ...looks.flatMap((l) => BODY_PARTS.map((n): Task => ({ job: 'bodyPart', args: [l, n] }))),
     ...(['hound', 'pursuer', ...(area === 1 ? ['moon' as const] : [])] as const).map((k): Task => ({ job: 'beastBody', args: [k] })),
     ...[1, FAR].flatMap((k) => ([1, -1] as const).flatMap((s) => Array.from({ length: VARIANTS }, (_, v): Task => ({ job: 'makeSide', args: [area, s, v, k] })))),
+  ];
+  return all.filter((t) => !has(keyOf(t)));
+}
+/** 形と音を、手分けして先に作る */
+async function prepare(): Promise<void> {
+  const tasks: Task[] = [
+    ...shapes(save.unlocked),
     ...SOUNDS.map(({ id, root }): Task => ({ job: 'synth', args: [id, root, sound.ctx.sampleRate] })),
   ];
   let n = 0;
   await forge(tasks, DETAIL.k, (t, out) => {
     if (t.job === 'synth') sound.learn(t.args[0], t.args[1], out as Take);
-    else put(t.job === 'bodyPart' ? `body/${t.args[0]}/${t.args[1]}` : t.job === 'beastBody' ? `beast/${t.args[0]}` : sideKey(t.args[0], t.args[1], t.args[2], t.args[3] ?? 1), out);
+    else keep(t, out);
     ui.progress(++n / tasks.length);
   });
   sound.tune();
