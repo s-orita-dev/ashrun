@@ -13,7 +13,7 @@ try {
     const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
     page.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(`[${name}]`, m.text().slice(0, 600)));
     page.on('pageerror', (e) => console.log(`[${name}] 例外`, String(e).slice(0, 600)));
-    await page.goto('http://localhost:5199/lab.html');
+    await page.goto(`http://localhost:${process.env.PORT ?? 5199}/lab.html`);
     await page.waitForFunction(() => window.lab, null, { timeout: 12000 });
     const info = await page.evaluate((q) => { const r = window.lab.go(q); window.lab.stage.render(1/60); return r; }, JSON.parse(r.slice(r.indexOf('=') + 1)));
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => { window.lab.stage.render(1 / 60); r(); })));

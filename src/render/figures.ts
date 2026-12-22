@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import type { Strike } from '../sim/level.ts';
 import { Geo } from './geo.ts';
 import { glow, setDissolve, surface } from './materials.ts';
+import { hold, REACH, RELEASE, rest, swingAt } from './blows.ts';
+import type { Held, V3 } from './blows.ts';
+import { footing } from './gait.ts';
 import { beast, body as sculpted, BULK } from './bodies.ts';
 import type { BeastPart, BodyPart, Slot } from './bodies.ts';
 
@@ -54,36 +57,22 @@ export const COLLAPSE: Pose = {
   legL: [0.1, 0, -0.2], shinL: [-0.3, 0, 0], legR: [0.5, 0, 0.1], shinR: [-0.9, 0, 0],
   armL: [2.4, 0, -0.5], foreL: [0.4, 0, 0], armR: [2.0, 0, 0.7], foreR: [0.3, 0, 0], hand: [-1.2, 0, 0],
 };
-const STAND: Pose = {
+export const STAND: Pose = {
   y: -0.05, torso: [-0.18, 0, 0], head: [0.05, 0, 0], legL: [0.18, 0, -0.1], shinL: [-0.25, 0, 0], legR: [-0.12, 0, 0.1], shinR: [-0.2, 0, 0],
   armL: [0.2, 0, -0.25], foreL: [0.45, 0, 0], armR: [0.05, 0, 0.25], foreR: [0.3, 0, 0], hand: [-1.5, 0, 0],
 };
 const SLASH_A: Pose = { ...STAND, torso: [-0.1, -0.9, 0], armR: [2.5, 0, 0.6], foreR: [0.5, 0, 0], hand: ALONG, armL: [0.5, 0, -0.9] };
 const SLASH_B: Pose = { ...STAND, torso: [-0.45, 0.9, 0], armR: [0.35, 0, -0.55], foreR: [0.15, 0, 0], hand: ALONG, armL: [-0.7, 0, -0.7] };
 
-/** 三つの構え。輪郭だけで見分けがつくよう、武器の高さを大きく変える */
-const WIND: Record<Strike, Pose> = {
-  high: { ...STAND, torso: [0.02, -1.15, 0], head: [0, 0.95, 0], armR: [0.1, 0, 1.62], foreR: [0.05, 0, 0], hand: ALONG, armL: [1.0, 0, -0.5], foreL: [1.2, 0, 0] },
-  low: { ...STAND, y: -0.34, hips: [-0.25, 0, 0], torso: [-0.55, -1.1, 0.1], head: [0.4, 0.9, 0], armR: [-0.1, 0, 0.72], hand: ALONG, legL: [0.95, 0, -0.2], shinL: [-1.2, 0, 0], legR: [0.1, 0, 0.35], shinR: [-0.9, 0, 0], armL: [0.7, 0, -0.7] },
-  slam: { ...STAND, y: 0.04, torso: [0.32, 0, 0], head: [-0.2, 0, 0], armR: [2.85, 0, 0.12], armL: [2.75, 0, -0.12], foreR: [0.35, 0, 0], foreL: [0.4, 0, 0], hand: ALONG },
-};
-const HIT: Record<Strike, Pose> = {
-  high: { ...WIND.high, torso: [-0.12, 1.35, 0], head: [0, -0.8, 0], armR: [0.55, 0, 1.45], armL: [-0.4, 0, -0.9] },
-  low: { ...WIND.low, torso: [-0.6, 1.25, -0.1], head: [0.4, -0.7, 0], armR: [0.4, 0, 0.7], armL: [-0.5, 0, -0.9] },
-  slam: { ...WIND.slam, y: -0.3, torso: [-0.95, 0, 0], head: [0.6, 0, 0], armR: [1.05, 0, 0.05], armL: [1.0, 0, -0.05], foreR: [0.1, 0, 0], foreL: [0.15, 0, 0], legL: [0.9, 0, -0.1], shinL: [-1.0, 0, 0], legR: [-0.3, 0, 0.1], shinR: [-0.6, 0, 0] },
-};
-/** beats は攻撃が届くまでの拍数(負なら振り抜いたあと)、tell は構えに入る拍数 */
-export function strikePose(strike: Strike, beats: number, tell: number, t: number, base: Pose = STAND): Pose {
-  const breathe: Pose = { ...base, torso: [(base.torso?.[0] ?? 0) + Math.sin(t * 2.2) * 0.04, base.torso?.[1] ?? 0, 0] };
-  if (beats > tell) return breathe;
-  if (beats > 0.22) {
-    const k = ease(clamp01((tell - beats) / Math.max(0.2, Math.min(0.9, tell - 0.6))));
-    const shake = beats < 0.7 ? Math.sin(t * 60) * 0.02 : 0;
-    const p = mix(breathe, WIND[strike], k);
-    return shake ? { ...p, torso: [p.torso![0] + shake, p.torso![1], p.torso![2]] } : p;
+/** 刃の道筋に合わせた胴の動き。右腕と武器は wield が刃から逆算する */
+function bodyFor(strike: Strike, h: Held & { w: number; u: number }): { torso: E3; head: E3; armL: E3; foreL: E3; depth: number } {
+  const k = Math.min(1, h.u), az = Math.max(-1.9, Math.min(2.2, Math.atan2(h.tip[0], h.tip[2])));
+  if (strike === 'slam') {
+    const pitch = lerp(0.3, -0.95, k * k);
+    return { torso: [pitch, -0.35 * (1 - k), 0], head: [-pitch * 0.75, 0.3 * (1 - k), 0], armL: [lerp(2.6, 1.0, k), 0, -0.2], foreL: [0.35, 0, 0], depth: lerp(0.15, 0.95, k) };
   }
-  if (beats > -0.12) return mix(WIND[strike], HIT[strike], ease(clamp01((0.22 - beats) / 0.3)));
-  return mix(HIT[strike], breathe, ease(clamp01((-beats - 0.6) / 0.8)));
+  const low = strike === 'low', pitch = low ? lerp(-0.72, -0.95, k) : lerp(-0.22, -0.5, k);
+  return { torso: [pitch, -az * 0.5, 0], head: [-pitch * 0.7, az * 0.42, 0], armL: [0.7, 0, -0.75], foreL: [0.9, 0, 0], depth: low ? 1 : 0.35 };
 }
 export function slashPose(k: number): Pose {
   return k < 0.25 ? SLASH_A : mix(SLASH_A, SLASH_B, ease(clamp01((k - 0.25) / 0.35)));
@@ -126,6 +115,32 @@ class Cloth {
     p.needsUpdate = true;
     this.mesh.geometry.computeVertexNormals();
   }
+}
+
+const V = { a: new THREE.Vector3(), b: new THREE.Vector3(), m: new THREE.Matrix4(), q: new THREE.Quaternion(), r: new THREE.Quaternion() };
+/** 関節を、世界から見た向き m に合わせる */
+function orient(g: THREE.Object3D, m: THREE.Matrix4): void {
+  g.quaternion.copy(g.parent!.getWorldQuaternion(V.q).invert()).multiply(V.r.setFromRotationMatrix(m));
+  g.updateMatrixWorld(true);
+}
+/** 付け根から先端 to へ、同じ長さ bone の二本の骨を曲げて届かせる。pole は関節を張り出す側、knee は膝のように後ろへ折れる向き */
+function bend(up: THREE.Object3D, low: THREE.Object3D, to: THREE.Vector3, bone: number, pole: THREE.Vector3, knee = false): void {
+  const from = up.getWorldPosition(new THREE.Vector3()), u = to.clone().sub(from), d = Math.min(bone * 1.99, Math.max(bone * 0.5, u.length())), half = d / 2;
+  u.normalize();
+  const end = from.clone().addScaledVector(u, d), side = pole.clone().sub(from);
+  side.addScaledVector(u, -side.dot(u)).normalize();
+  const mid = from.clone().addScaledVector(u, half).addScaledVector(side, Math.sqrt(Math.max(0, bone * bone - half * half)));
+  const x = new THREE.Vector3().crossVectors(u, side).multiplyScalar(knee ? 1 : -1).normalize();
+  for (const [j, a, b] of [[up, from, mid], [low, mid, end]] as const) {
+    const y = a.clone().sub(b).normalize();
+    orient(j, V.m.makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)));
+  }
+}
+
+/** 道中の敵。その場で構え、すれ違いざまに振る */
+export function meet(fig: Humanoid, kind: 'thrall' | 'knight', strike: Strike, beats: number, tell: number, at: { x: number; f: number }, t: number, floor: number): void {
+  const r = REACH[kind];
+  fig.fight(strike, hold(strike, beats, tell, at, r, rest(r)), { back: null, firm: 1, face: fig.root.rotation.y, floor, t, both: kind === 'knight', k: 1, sink: 1 });
 }
 
 // ---- 人の形 ----
@@ -280,6 +295,49 @@ export class Humanoid {
     const cy = 0.42 * this.height;
     this.body.position.set(0, cy - Math.cos(spin) * cy, Math.sin(spin) * cy);
   }
+  /** 腰の沈み。急に変えず、重さのぶん遅れて落とす */
+  private depth = 0;
+  /** 刃 h を持って戦う姿勢をとる。back は下がる足の拍、firm は踏ん張りの度合い、face は走者へ向く角度 */
+  fight(strike: Strike, h: Held & { w: number; u: number }, o: { back: number | null; firm: number; face: number; floor: number; t: number; both: boolean; k: number; sink: number; kneel?: boolean }): void {
+    const f = bodyFor(strike, h), idle: E3 = [-0.3 + Math.sin(o.t * 2.2) * 0.03, -0.25, 0];
+    // 腰の高さは沈み込みだけで決め、足は地面の上の置き場所から逆算する。歩みで体が弾まない
+    const firm = o.back === null ? 1 : o.firm;
+    this.depth += ((o.kneel ? 1.45 : f.depth * h.w * firm) - this.depth) * o.sink;
+    const legs = { y: -0.1 - 0.27 * this.depth, hips: [-0.12, -0.12 * firm, 0] as const };
+    const pose = mix(
+      { ...legs, torso: idle, head: [0.25, 0.2, 0], armL: [0.35, 0, -0.4], foreL: [0.7, 0, 0] },
+      { ...legs, torso: f.torso, head: f.head, armL: f.armL, foreL: f.foreL }, h.w);
+    this.set(pose, o.k);
+    this.root.position.y = o.floor;
+    this.root.updateMatrixWorld(true);
+    const feet = footing(o.back ?? 0, firm, this.depth), s = this.height, turned = this.root.localToWorld(V.b.set(0, 1, -30)).clone();
+    for (const [leg, shin, [x, y, fwd]] of [[this.j.legL, this.j.shinL, feet[0]], [this.j.legR, this.j.shinR, feet[1]]] as const)
+      bend(leg, shin, this.root.localToWorld(new THREE.Vector3(x * s, (y + 0.035) * s, -fwd * s)), 0.46 * s, turned, true);
+    this.wield(h, o.face, o.floor, o.both);
+  }
+  /** 刃先がちょうど h の位置に来るよう、右腕と武器(両手持ちなら左腕も)の向きを決める */
+  private wield(h: Held, face: number, floor: number, both: boolean): void {
+    this.root.updateMatrixWorld(true);
+    const s = this.height, bone = 0.3 * s, len = -this.tip.position.z * s, c = Math.cos(face), n = Math.sin(face), at = this.root.position;
+    const out = (v: V3, o: THREE.Vector3): THREE.Vector3 => o.set(v[0] * c - v[2] * n, v[1], -v[0] * n - v[2] * c);
+    const tip = out(h.tip, new THREE.Vector3()).add(V.a.set(at.x, floor, at.z)), edge = out(h.edge, new THREE.Vector3()).normalize();
+    const sh = this.j.armR.getWorldPosition(new THREE.Vector3()), chest = this.j.torso.localToWorld(new THREE.Vector3(0.05, 0.34, -0.3));
+    // 握る位置は、胸の前と刃先を結ぶ線の上。腕の届く範囲に収める
+    const grip = chest.clone().sub(tip).setLength(len).add(tip).sub(sh);
+    grip.setLength(Math.min(bone * 1.96, Math.max(bone * 0.9, grip.length()))).add(sh);
+    const shaft = tip.clone().sub(grip).normalize();
+    bend(this.j.armR, this.j.foreR, grip, bone, this.j.torso.localToWorld(V.b.set(0.9, -0.5, 0.5)));
+    // 刃の向きを、進む向きへそろえる
+    const x = edge.addScaledVector(shaft, -edge.dot(shaft));
+    if (x.lengthSq() < 1e-4) x.set(shaft.y, -shaft.x, 0);
+    x.normalize();
+    const z = shaft.clone().negate();
+    orient(this.j.hand, V.m.makeBasis(x, V.a.crossVectors(z, x), z));
+    if (!both) return;
+    const l = this.j.armL.getWorldPosition(new THREE.Vector3()), g2 = grip.addScaledVector(shaft, 0.3 * s).sub(l);
+    g2.setLength(Math.min(bone * 1.96, Math.max(bone * 0.9, g2.length()))).add(l);
+    bend(this.j.armL, this.j.foreL, g2, bone, this.j.torso.localToWorld(V.b.set(-0.9, -0.5, 0.4)));
+  }
   drape(t: number, wind: number, sway = 0): void {
     this.cloth?.update(t, wind, sway);
   }
@@ -380,41 +438,67 @@ export class Beast {
     }
     this.tail.rotation.set(0.2 + a * 0.3, Math.sin(ph * 0.5) * 0.3, 0);
   }
-  /** 猟犬は低く構えて跳びかかる。強敵は後ろ足で立って爪を振るう */
-  strike(strike: Strike, beats: number, tell: number, ph: number): void {
+  /** 猟犬。低く構え、振り始めの拍で跳びかかる */
+  pounce(beats: number, tell: number, ph: number): void {
     this.gallop(ph, 0.6);
     if (beats > tell) return;
-    const wind = ease(clamp01((tell - beats) / Math.max(0.2, tell - 0.6)));
-    const hit = ease(clamp01((0.24 - beats) / 0.3)) * (1 - ease(clamp01((-beats - 0.5) / 0.7)));
-    const w = beats < 0.24 ? 1 - clamp01((0.24 - beats) / 0.3) : wind;
-    if (this.size < 2) {
-      this.spine.rotation.x += w * -0.25 + hit * 0.35;
-      this.spine.position.y += -0.22 * w + 0.35 * hit;
-      this.jaw.rotation.x = -0.9 * Math.max(w, hit);
-      return;
-    }
-    const fl = this.legs[0]!, fr = this.legs[1]!;
-    this.jaw.rotation.x = -0.3 - 0.6 * Math.max(w, hit);
-    if (strike === 'slam') {
-      this.spine.rotation.x += 0.85 * w - 0.25 * hit;
-      this.spine.position.y += 0.35 * w;
-      for (const l of [fl, fr]) { l.up.rotation.x = lerp(l.up.rotation.x, 2.3, w) - 0.6 * hit; l.low.rotation.x = lerp(l.low.rotation.x, 0.5, w); }
-    } else if (strike === 'high') {
-      this.spine.rotation.x += 0.55 * w + 0.4 * hit;
-      this.spine.position.y += 0.2 * w + 0.15 * hit;
-      this.chest.rotation.y = -0.6 * w + 0.7 * hit;
-      fr.up.rotation.set(lerp(fr.up.rotation.x, 1.0, w + hit), 0, 1.5 * (w + hit));
-      fr.low.rotation.x = lerp(fr.low.rotation.x, 0.1, w + hit);
-    } else {
-      this.spine.rotation.x += -0.3 * w - 0.25 * hit;
-      this.spine.position.y -= 0.26 * Math.max(w, hit);
-      this.neck.rotation.x -= 0.5 * w;
-      this.chest.rotation.y = -0.7 * w + 0.9 * hit;
-      fr.up.rotation.set(lerp(fr.up.rotation.x, 0.7, w + hit), 0, 0.95 * (w + hit));
-      fr.low.rotation.x = lerp(fr.low.rotation.x, 0.2, w + hit);
-    }
-    if (strike === 'slam') this.chest.rotation.y = 0;
+    const u = swingAt(beats), hit = u <= 1 ? u : 2 - u, w = ease(clamp01((tell - beats) / Math.max(0.2, tell - RELEASE - 0.1))) * (1 - Math.min(1, u));
+    this.spine.rotation.x += w * -0.25 + hit * 0.35;
+    this.spine.position.y += -0.22 * w + 0.35 * hit;
+    this.jaw.rotation.x = -0.9 * Math.max(w, hit);
   }
+  /** 強敵の獣。turn は走者から体をそらした角度。そらしているあいだは駆け、向き直ると爪を立てて滑りながら襲う */
+  fight(strike: Strike, h: Held & { w: number; u: number }, o: { ph: number; turn: number; face: number; k: number }): void {
+    const before = this.joints.map((j) => j.quaternion.clone());
+    const { w, u } = h, hit = Math.min(1, u), az = Math.max(-1.3, Math.min(1.5, Math.atan2(h.tip[0], h.tip[2]))), away = Math.min(1, Math.abs(o.turn) / 1.2), firm = 1 - away;
+    this.gallop(o.ph, away);
+    this.spine.rotation.x = Math.cos(o.ph) * 0.07 * away - 0.05 * firm;
+    this.chest.rotation.y = -o.turn * 0.2;
+    this.neck.rotation.y = -o.turn * 0.78; // 顔は走者から離さない
+    this.jaw.rotation.x = -0.25 - 0.65 * w;
+    const paws: THREE.Group[] = [];
+    if (strike === 'slam') { // 後ろ足で立ち上がり、両の爪を列へ叩きつける
+      this.spine.rotation.x += w * lerp(1.0, 0.12, hit * hit);
+      this.neck.rotation.x += w * lerp(-0.5, -0.25, hit);
+      paws.push(this.legs[0]!.up, this.legs[1]!.up);
+    } else if (strike === 'high') { // 上体を起こし、横へ広げた爪で頭の高さを薙ぐ
+      this.spine.rotation.x += 0.5 * w;
+      this.chest.rotation.y = lerp(this.chest.rotation.y, -az * 0.4, w);
+      this.neck.rotation.set(this.neck.rotation.x - 0.2 * w, lerp(this.neck.rotation.y, az * 0.35, w), 0);
+      paws.push(this.legs[1]!.up);
+    } else { // 頭を地面まで下げ、枝角で足元を掬う
+      this.spine.rotation.x -= 0.2 * w;
+      this.chest.rotation.y = lerp(this.chest.rotation.y, -az * 0.3, w);
+      this.neck.rotation.set(lerp(this.neck.rotation.x, -1.05, w), lerp(this.neck.rotation.y, -az * 0.45, w), -az * 0.25 * w);
+    }
+    this.joints.forEach((j, i) => { j.quaternion.copy(before[i]!.slerp(j.quaternion, o.k)); });
+    this.spine.position.y = 0.78;
+    // 後ろ足の付け根をいつも同じ高さに据える。上体は起きても沈んでも、腰は弾まない
+    this.root.position.y = 0;
+    this.root.updateMatrixWorld(true);
+    const s = this.size, hips = this.legs.filter((l) => !l.front).map((l) => l.up.getWorldPosition(new THREE.Vector3()).y);
+    this.root.position.y = 0.66 * s - (hips[0]! + hips[1]!) / 2;
+    const base = this.root.position.y;
+    this.root.updateMatrixWorld(true);
+    for (const l of this.legs) {
+      const q = o.ph + (l.front ? 0 : 2.4) + l.side * 0.28, hold = l.front ? -0.62 + l.side * 0.08 : 0.3 + l.side * 0.1;
+      const z = lerp(hold, (l.front ? -0.32 : 0.42) + Math.cos(q) * 0.42, away), y = 0.3 * Math.max(0, Math.sin(q)) * away;
+      const to = this.root.localToWorld(new THREE.Vector3(l.side * lerp(0.27, 0.14, away), 0, z)).setY((y + 0.02) * s);
+      bend(l.up, l.low, to, 0.39 * s, this.root.localToWorld(V.b.set(l.side * 0.2, 0.4 - base / s, l.front ? 6 : -6)).clone(), !l.front);
+    }
+    if (!paws.length) return;
+    const c = Math.cos(o.face), n = Math.sin(o.face), p = this.root.position, [tx, ty, tf] = h.tip;
+    paws.forEach((g) => {
+      const side = paws.length > 1 ? (g === this.legs[0]!.up ? -0.3 : 0.3) : 0, x = tx + side;
+      const at = V.a.set(p.x + x * c - tf * n, ty, p.z - x * n - tf * c).sub(g.getWorldPosition(V.b)).normalize();
+      g.parent!.getWorldQuaternion(V.q).invert();
+      const low = g.children[0]!;
+      const want = V.r.setFromUnitVectors(new THREE.Vector3(0, -1, 0), at.applyQuaternion(V.q));
+      g.quaternion.slerp(want, w);
+      low.rotation.set(lerp(low.rotation.x, -0.12, w), 0, 0);
+    });
+  }
+  private get joints(): THREE.Group[] { return [this.spine, this.chest, this.neck, this.jaw, this.tail, ...this.legs.flatMap((l) => [l.up, l.low])]; }
   dissolve(v: number): void {
     for (const m of this.mats) setDissolve(m, v);
   }

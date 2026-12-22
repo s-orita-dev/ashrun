@@ -8,12 +8,16 @@ import type { Pose as PathPose } from '../sim/path.ts';
 import type { Foe, GameEvent, Run } from '../sim/run.ts';
 import { makeSkyline, MOODS } from './areas.ts';
 import type { Mood } from './areas.ts';
-import { Beast, clamp01, COLLAPSE, Humanoid, JUMP, SIT, slashPose, strikePose, TUCK } from './figures.ts';
+import { Beast, clamp01, COLLAPSE, Humanoid, JUMP, meet, SIT, slashPose, TUCK } from './figures.ts';
 import { Geo } from './geo.ts';
 import { RIM, softDot, surface } from './materials.ts';
 import { Post } from './post.ts';
 import { KIND, Particles, Sprites } from './sprites.ts';
 import { World } from './world.ts';
+import { Arc } from './arc.ts';
+import { bracing, closing, hold, lean, REACH, RELEASE, rest, THROUGH } from './blows.ts';
+import type { Held, V3 } from './blows.ts';
+import type { BossAttack } from '../sim/boss.ts';
 
 const COL = {
   ash: new THREE.Color(0.62, 0.95, 0.9), ember: new THREE.Color(1, 0.45, 0.14), spark: new THREE.Color(1, 0.78, 0.45), blood: new THREE.Color(0.5, 0.03, 0.02),
@@ -35,6 +39,14 @@ function campfireGeo(): THREE.BufferGeometry {
   g.ball(0.1, [0.42, 0.1, 0.22], { s: [0.9, 0.9, 1.1], c: 0xcabfa8 }).cyl(0.1, 0.24, 0.34, 10, [-0.42, 0.2, 0.28], { r: [0.3, 0, 0.9], c: 0xa07a3c });
   return g.build();
 }
+
+type Duel = { next: BossAttack | null; prev: BossAttack | null; cur: BossAttack | null; down: boolean; from: Held; held: Held & { w: number; u: number }; since: number; far: number; x: number; tx: number; turn: number };
+const freshDuel = (): Duel => ({ next: null, prev: null, cur: null, down: false, from: rest(REACH.giant), held: { ...rest(REACH.giant), w: 0, u: 0 }, since: 0, far: 24, x: 0, tx: 0, turn: 0 });
+const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
+const slide = (a: Held, b: Held, k: number): Held => {
+  const q = clamp01(k), e = q * q * (3 - 2 * q);
+  return { tip: a.tip.map((v, i) => lerp(v, b.tip[i]!, e)) as V3, edge: a.edge.map((v, i) => lerp(v, b.edge[i]!, e)) as V3 };
+};
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -85,6 +97,15 @@ export class Stage {
   private fell = false;
   private bossHurt = 0;
   private bossDeadT = -1;
+  private readonly arc = new Arc();
+  /** 撮影台用。刃先が、道筋のとおりの場所からどれだけ離れているか */
+  bladeGap(): number {
+    const f = this.bossFig!, a = this.arc.mesh.rotation.y, [x, y, z] = this.duel.held.tip, p = f.root.position;
+    f.root.updateMatrixWorld(true);
+    return f.tip.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(p.x + x * Math.cos(a) - z * Math.sin(a), y, p.z - x * Math.sin(a) - z * Math.cos(a)));
+  }
+  /** 強敵の立ち回り。刃の位置を覚え、次の構えへ途切れずにつなぐ */
+  private duel = freshDuel();
   private rollSpin = 0;
   private landK = 0;
   private lastStep = 0;
@@ -128,7 +149,7 @@ export class Stage {
     }));
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -10;
-    this.scene.add(this.sky, this.hemi, this.key, this.key.target, this.lantern, this.bossLight, this.sprites.mesh, this.hero.root, this.pursuer.root);
+    this.scene.add(this.sky, this.hemi, this.key, this.key.target, this.lantern, this.bossLight, this.sprites.mesh, this.arc.mesh, this.hero.root, this.pursuer.root);
     this.key.castShadow = quality === 'high';
     this.key.shadow.mapSize.set(1536, 1536);
     const sc = this.key.shadow.camera;
@@ -189,6 +210,7 @@ export class Stage {
     for (const a of this.actors) this.release(a);
     this.actors = [];
     if (this.bossFig) { this.scene.remove(this.bossFig.root); this.bossFig = null; }
+    this.arc.hide();
     this.world = new World(run.level);
     this.scene.add(this.world.root);
     this.parts.clear();
@@ -220,11 +242,11 @@ export class Stage {
     const seen: THREE.Object3D[] = [];
     this.scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; seen.push(o); } });
     this.laneMarks.forEach((m) => { m.visible = true; });
-    this.slashArc.visible = true;
+    this.slashArc.visible = this.arc.mesh.visible = true;
     this.post.composer.render(0);
     for (const o of seen) o.frustumCulled = true;
     this.laneMarks.forEach((m) => { m.visible = false; });
-    this.slashArc.visible = false;
+    this.slashArc.visible = this.arc.mesh.visible = false;
     this.world!.warm(false);
     for (const f of figs) this.scene.remove(f.root);
     this.bossReady = boss;
@@ -327,6 +349,7 @@ export class Stage {
     }
   }
   private spawnBoss(): void {
+    this.duel = freshDuel();
     this.bossFig = this.bossReady ?? this.makeBoss();
     this.bossReady = null;
     this.scene.add(this.bossFig.root);
@@ -556,16 +579,17 @@ export class Stage {
       a.fig.root.position.set(p.x + Math.cos(p.h) * u.x, slain * 0.8, p.z - Math.sin(p.h) * u.x);
       a.fig.root.rotation.set(slain * -1.4, p.h + Math.PI, 0);
       if (a.fig instanceof Humanoid) {
-        a.fig.set(strikePose(f.spec.strike, beats, TELL_BEATS, this.t));
+        const reach = f.spec.type === 'knight' ? 2.1 : 1.5;
+        meet(a.fig, f.spec.type as 'thrall' | 'knight', f.spec.strike, beats, TELL_BEATS, { x: u.x - (f.spec.strike === 'slam' ? goal : run.x), f: reach }, this.t, slain * 0.8);
         a.fig.drape(this.t, 0.15);
-      } else a.fig.strike('slam', beats, 1.5, run.beat * Math.PI * 2);
+      } else a.fig.pounce(beats, 1.5, run.beat * Math.PI * 2);
       if (slain) a.fig.dissolve(clamp01(slain / 0.8));
       if (f.state === 'waiting') this.warn(a.fig, f.spec.strike, beats, hound ? 0.5 : 1);
       if (f.spec.strike === 'slam' && f.locked && f.state === 'waiting') this.markLane(run, f.lane, beats, f.spec.s);
     }
   }
   /** 押すべき拍に向けて刃が光る。光がいちばん強い瞬間が、押す瞬間 */
-  private warn(fig: Humanoid | Beast, strike: Strike, beats: number, size: number): void {
+  private warn(fig: Humanoid | Beast, strike: Strike, beats: number, size: number, line = true): void {
     if (beats > 1.6 || beats < 0) return;
     fig.root.updateMatrixWorld(true);
     const p = fig.tip.getWorldPosition(this.pit);
@@ -574,7 +598,7 @@ export class Stage {
     this.sprites.add(KIND.dot, p.x, p.y, p.z, 0.4 + g * 0.35, 0.4 + g * 0.35, c, k * 0.9);
     this.sprites.add(KIND.star, p.x, p.y, p.z, (0.45 + g * 1.5) * Math.sqrt(size), (0.45 + g * 1.5) * Math.sqrt(size), c, k * 0.4 + g * 0.8, 0, 0.4 - beats * 0.5);
     // 構えの高さを示す光の線
-    if (strike !== 'slam' && beats < 1.2) this.sprites.add(KIND.streak, fig.root.position.x, strike === 'high' ? 1.45 : 0.3, fig.root.position.z, 3.1 * k, 0.07 + g * 0.1, c, 0.5 + g * 1.6);
+    if (line && strike !== 'slam' && beats < 1.2) this.sprites.add(KIND.streak, fig.root.position.x, strike === 'high' ? 1.45 : 0.3, fig.root.position.z, 3.1 * k, 0.07 + g * 0.1, c, 0.5 + g * 1.6);
   }
   /** 走者の胸が画面のどこに映っているか(0〜1)。操作の合図をここに重ねる */
   heroOnScreen(): { x: number; y: number } {
@@ -590,7 +614,7 @@ export class Stage {
     m.scale.set(1, 1, 9);
     const u = (m.material as THREE.ShaderMaterial).uniforms;
     if (safe) (u.uC!.value as THREE.Color).setRGB(0.25, 0.85, 0.75); else (u.uC!.value as THREE.Color).setRGB(1.6, 0.22, 0.1);
-    u.uK!.value = clamp01(1.6 - beats) * (safe ? 0.75 : 1.1);
+    u.uK!.value = clamp01(1.6 - beats) * (safe ? 0.5 : 1.1);
   }
 
   private boss(run: Run, dt: number): void {
@@ -599,42 +623,76 @@ export class Stage {
     this.bossLight.intensity = b ? 26 * (1 + this.pulse * 0.8) : 0;
     if (!b || !fig) return;
     if (this.bossDeadT >= 0) this.bossDeadT += dt;
-    const next = b.queue[0];
-    const last = fig.root.userData as { strike?: Strike; at?: number; x?: number; gap?: number };
-    const beats = next ? next.contactAt - run.beat : 9;
-    const since = last.at !== undefined ? run.beat - last.at : 9;
-    // 振り抜いた直後は、前の一撃の余韻を見せる
-    const follow = since < 0.55 && beats > 0.45;
-    const strike = follow ? last.strike! : (next?.strike ?? 'high');
-    const at = follow ? -since : beats;
-    if (next && beats < 0.05) { last.strike = next.strike; last.at = next.contactAt; }
-    const intro = b.mode === 'intro' ? clamp01((b.modeUntil - run.beat) / 5) : 0;
-    const near = Math.exp(-((at / 0.42) ** 2));
-    const gapGoal = b.mode === 'dead' ? 6 : b.mode === 'stagger' ? 4.2 : 8 - near * 4.6 + intro * 16;
-    last.gap = (last.gap ?? 24) + (gapGoal - (last.gap ?? 24)) * (1 - Math.exp(-(b.mode === 'dead' ? 1 : 14) * dt));
-    const goal = next && !next.wide && next.lanes && beats < 1 ? next.lanes[0]! * LANE_W * 0.7 : Math.sin(run.beat * 0.4) * 0.8;
-    last.x = (last.x ?? 0) + (goal - (last.x ?? 0)) * (1 - Math.exp(-6 * dt));
-    const p = run.level.path.pose(run.s + last.gap);
-    const hop = fig instanceof Humanoid ? Math.abs(Math.sin(run.beat * Math.PI)) * 0.22 * (1 - near) : 0;
-    fig.root.position.set(p.x + Math.cos(p.h) * last.x, hop, p.z - Math.sin(p.h) * last.x);
-    fig.root.rotation.set(0, p.h + Math.PI + Math.sin(this.t * 50) * this.bossHurt * 0.05, 0);
+    const r = REACH[run.area === 0 ? 'giant' : run.area === 1 ? 'moon' : 'king'], d = this.duel;
+    // 届いた一撃は列から外れるので、振り抜きを見せるために覚えておく
+    const next = b.queue[0] ?? null;
+    if (next !== d.next) {
+      if (d.next && run.beat >= d.next.contactAt - 0.05) { d.prev = d.next; this.crash(run, d.next); }
+      d.next = next;
+    }
+    const since = d.prev ? run.beat - d.prev.contactAt : 99, until = next ? next.contactAt - run.beat : 99;
+    const cur = d.prev && since < Math.min(THROUGH + 0.05, since + until - RELEASE - 0.2) ? d.prev : next;
+    const beats = cur === d.prev && cur ? -since : until;
+    // 崩れるのは、最後の一撃を振り抜いてから
+    const down = (b.mode === 'stagger' || b.mode === 'dead') && since > 0.3;
+    if (cur !== d.cur || down !== d.down) { d.cur = cur; d.down = down; d.from = { tip: [...d.held.tip], edge: [...d.held.edge] }; d.since = run.beat; }
+
+    // 間合い。攻めるときは足を止めて走者に追いつかせ、終わるとまた離れる
+    const step = Math.max(closing(until), since < 2 ? closing(-since) : 0), intro = b.mode === 'intro' ? clamp01((b.modeUntil - run.beat) / 5) : 0;
+    const farGoal = b.mode === 'dead' ? 6 : b.mode === 'stagger' ? 4.6 : 7.4 + intro * 16;
+    d.far += (farGoal - d.far) * (1 - Math.exp(-(b.mode === 'dead' ? 1 : 6) * dt));
+    const near = run.area === 1 ? 3.7 : run.area === 0 ? 4.3 : 3.9, gap = down ? d.far : lerp(d.far, near, step);
+    const strike = cur?.strike ?? 'high', lanes = cur?.lanes ?? null;
+    const target = strike === 'slam' && lanes ? lanes[lanes.length - 1]! * LANE_W : run.x;
+    d.tx += (target - d.tx) * (1 - Math.exp(-(beats > RELEASE + 0.1 ? 14 : 40) * dt));
+    const side = strike === 'slam' && beats < 2 ? d.tx * 0.55 : Math.sin(run.beat * 0.4) * 0.5;
+    d.x += (side - d.x) * (1 - Math.exp(-5 * dt));
+    const p = run.level.path.pose(run.s + gap), face = p.h + Math.PI;
+    fig.root.position.set(p.x + Math.cos(p.h) * d.x, 0, p.z - Math.sin(p.h) * d.x);
+
+    const at = { x: d.x - d.tx, f: near }, tell = cur ? Math.max(RELEASE + 0.25, Math.min(TELL_BEATS, cur.contactAt - d.since)) : 0;
+    d.held = down || !cur ? { ...slide(d.from, down ? lean(r) : rest(r), (run.beat - d.since) / 0.8), w: 0, u: 0 } : hold(strike, beats, tell, at, r, d.from);
+    const quake = Math.sin(this.t * 50) * this.bossHurt * 0.05, firm = Math.max(bracing(until), since < 2 ? bracing(-since) : 0);
     const dead = this.bossDeadT >= 0 ? clamp01((this.bossDeadT - 0.5) / 2.6) : 0;
     if (fig instanceof Humanoid) {
-      const pose = b.mode === 'stagger' || b.mode === 'dead' ? { ...SIT, y: -0.4, torso: [-0.75, 0.15, 0] as const } : strikePose(strike, at, next ? next.contactAt - next.tellAt : 2, this.t);
-      fig.set(pose, 1 - Math.exp(-30 * dt));
+      fig.root.rotation.set(0, face + quake, 0);
+      fig.fight(down ? 'low' : strike, down ? { ...d.held, w: 1 } : d.held, { back: run.beat, firm: down ? 1 : firm, face, floor: 0, t: this.t, both: run.area === 0 && !(cur?.wide ?? false), k: 1 - Math.exp(-(down ? 9 : 24) * dt), sink: 1 - Math.exp(-(d.held.u > 0 ? 16 : 7) * dt), kneel: down });
       fig.drape(this.t, 0.55);
       if (run.area === 2) this.burnKing(fig);
-    } else if (b.mode === 'stagger' || b.mode === 'dead') fig.strike('low', 0.3, 2, 0);
-    else fig.strike(strike, at, next ? next.contactAt - next.tellAt : 2, run.beat * Math.PI * 2);
+    } else {
+      // 攻めの合間は脇腹を見せて駆け、構えに入ると向き直る
+      const goal = down ? 0 : 1.9 * clamp01((until - 1.5) / 0.7) * clamp01((since - 0.35) / 0.4);
+      d.turn += (goal - d.turn) * (1 - Math.exp(-9 * dt));
+      fig.root.rotation.set(0, face + d.turn + quake, 0);
+      fig.fight(down ? 'low' : strike, down ? { ...d.held, w: 0.6 } : d.held, { ph: run.beat * Math.PI * 2, turn: d.turn, face, k: 1 - Math.exp(-(d.held.u > 0 ? 40 : 16) * dt) });
+    }
+    // 踏ん張って滑る足元から、土煙と火花を引く
+    if (!dead && firm > 0.4 && b.mode === 'fight' && Math.random() < dt * 40) this.parts.burst(1, fig.root.position.clone().setY(0.1), { speed: 1.2, up: 0.7, size: 0.34, life: 0.7, color: COL.dust, spread: 1.6, drift: this.forward(run.level.speed * 0.25) });
     fig.dissolve(dead);
     if (dead > 0 && dead < 1) this.parts.burst(3, fig.root.position.clone().setY(1.6), { speed: 1.4, up: 2, size: 0.14, life: 1.4, color: COL.ash, k: 1.8, spread: 2.4, drift: this.forward(run.level.speed * 0.7) });
     if (dead >= 1) fig.root.visible = false;
-    if (next && b.mode === 'fight') {
-      this.warn(fig, next.strike, beats, 1.5);
-      if (next.lanes && beats > 0) for (const l of [-1, 0, 1]) this.markLane(run, l, beats, next.contactAt * BEAT_M, !next.lanes.includes(l as -1 | 0 | 1));
-      if (beats > 0 && beats < 0.05 && next.strike === 'slam') this.parts.burst(14, fig.root.position, { speed: 5, up: 1.5, size: 0.4, life: 0.5, color: COL.dust, drift: this.forward(run.level.speed * 0.6) });
+    if (cur && b.mode === 'fight') {
+      const pre = beats > 0 ? clamp01((1.7 - beats) / 0.6) * (1 - 0.6 * Math.min(1, d.held.u * 2)) * d.held.w : 0;
+      this.arc.show(strike, at, r, { x: fig.root.position.x, z: fig.root.position.z, face, u: d.held.u, pre, color: COL[strike], t: this.t });
+      this.warn(fig, strike, beats, 1.5, false);
+      if (lanes && beats > 0) for (const l of [-1, 0, 1]) this.markLane(run, l, beats, cur.contactAt * BEAT_M, !lanes.includes(l as -1 | 0 | 1));
+      // 低い構えの刃は石畳を削り、火花を散らす
+      if (strike === 'low' && d.held.w > 0.7 && beats > -0.2 && Math.random() < dt * 90) {
+        fig.root.updateMatrixWorld(true);
+        this.parts.burst(2, fig.tip.getWorldPosition(new THREE.Vector3()).setY(0.08), { speed: 3, up: 2, size: 0.06, life: 0.45, color: COL.spark, k: 5, g: -9, drift: this.forward(run.level.speed * 0.5) });
+      }
+    } else this.arc.hide();
+    this.bossLight.position.set(fig.root.position.x, fig instanceof Beast ? 3.6 : 4.4, fig.root.position.z).add(this.forward(fig instanceof Beast ? -2.8 : -3.6));
+  }
+  /** 縦の一撃が落ちた列を、走者の前後にわたって割る */
+  private crash(run: Run, a: BossAttack): void {
+    if (a.strike !== 'slam') return;
+    for (const l of a.lanes ?? []) for (let i = 0; i < 5; i++) {
+      const p = run.level.path.pose(run.s + i * 1.1 - 0.4), x = l * LANE_W, at = new THREE.Vector3(p.x + Math.cos(p.h) * x, 0.1, p.z - Math.sin(p.h) * x), go = this.forward(run.level.speed * 0.75);
+      this.parts.burst(4, at, { speed: 2.2, up: 3.4, size: 0.42, life: 0.6, color: COL.dust, g: -6, spread: 1.1, drift: go });
+      this.parts.burst(5, at, { speed: 3, up: 5, size: 0.08, life: 0.55, color: COL.spark, k: 5, g: -13, spread: 1.2, drift: go });
     }
-    this.bossLight.position.set(fig.root.position.x, 3.2, fig.root.position.z).add(this.forward(-2.2));
+    this.shake = Math.max(this.shake, 0.45);
   }
   private forward(v: number): THREE.Vector3 {
     return new THREE.Vector3(-Math.sin(this.heading) * v, 0, -Math.cos(this.heading) * v);

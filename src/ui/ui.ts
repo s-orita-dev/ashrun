@@ -71,10 +71,10 @@ export class UI {
       h('say', 'say'), h('streak', 'streak'),
       h('cue', 'cue', el('i', { class: 'goal' }), h('ring', 'ring'), h('dir', 'dir', h('arrow', 'arrow'), h('word', 'word'))),
       h('legend', 'legend',
-        el('p', { class: 'roll' }, el('b', {}, '横薙ぎ'), `伏せる　${touch ? '下へスワイプ' : KEYS.roll}`),
-        el('p', { class: 'jump' }, el('b', {}, '足払い'), `跳ぶ　${touch ? '上へスワイプ' : KEYS.jump}`),
-        el('p', { class: 'side' }, el('b', {}, '縦斬り'), `緑の列へ　${touch ? '左右へスワイプ' : 'A  D'}`),
-        el('p', { class: 'tip' }, '縮む輪が重なったら押す')),
+        el('p', { class: 'roll' }, el('b', {}, '高い刃'), `伏せる　${touch ? '下へスワイプ' : KEYS.roll}`),
+        el('p', { class: 'jump' }, el('b', {}, '低い刃'), `跳ぶ　${touch ? '上へスワイプ' : KEYS.jump}`),
+        el('p', { class: 'side' }, el('b', {}, '真上から'), `緑の列へ　${touch ? '左右へスワイプ' : 'A  D'}`),
+        el('p', { class: 'tip' }, '振り始めたら押す')),
       h('boss', 'boss', (this.hud.bossName = el('p')), bar('bhp', 'hp', 'lag', 'fill'), bar('pos', 'posture', 'fill')),
       h('armL', 'arm l'), h('armR', 'arm r'));
     this.hud.arrow!.innerHTML = ARROW;

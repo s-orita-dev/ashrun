@@ -1,4 +1,5 @@
 // 走り方。装いの重さごとに、歩調・沈み・揺れを変える。姿勢はすべてここの曲線から出す。
+import type { V3 } from './blows.ts';
 import type { Pose } from './figures.ts';
 
 export type Load = 'heavy' | 'light';
@@ -37,6 +38,17 @@ export const phase = (g: Gait, beat: number): number => (beat * g.steps) / 2;
 /** 着地の衝撃。踏んだ瞬間に 1、すぐ消える */
 export const impact = (g: Gait, beat: number): number => { const q = beat * g.steps; return Math.exp(-(q - Math.floor(q)) * 7); };
 export const stepIndex = (g: Gait, beat: number): number => Math.floor(beat * g.steps);
+
+/** 敵の両足の置き場所 [横, 高さ, 走者へ向かう前後]。背丈 1 あたり。
+ *  下がるときは、着いた足が地面に残り、浮いた足が後ろへ回る。firm で踏ん張った構えに移る */
+export function footing(beat: number, firm: number, depth: number): [V3, V3] {
+  const step = (q: number): V3 => {
+    const p = q - Math.floor(q);
+    return p < 0.5 ? [0, 0, -0.4 + p * 1.6] : [0, 0.17 * Math.sin((p - 0.5) * 2 * Math.PI), 0.4 * Math.cos((p - 0.5) * 2 * Math.PI)];
+  };
+  const put = (side: number, a: V3, b: V3): V3 => [side * (0.16 + (b[0] - 0.16) * firm), a[1] * (1 - firm), a[2] + (b[2] - a[2]) * firm];
+  return [put(-1, step(beat), [0.2 + depth * 0.08, 0, 0.3 + depth * 0.14]), put(1, step(beat + 0.5), [0.24 + depth * 0.1, 0, -0.3 - depth * 0.08])];
+}
 
 export function runPose(g: Gait, beat: number): Pose {
   const p = phase(g, beat), dip = loop(DIP, p * 2), sway = Math.sin(p * Math.PI * 2);

@@ -276,7 +276,7 @@ function openHelp(): void {
   const rows = touch
     ? [['左右へスワイプ', '列を移る。角と分かれ道で曲がる'], ['上へスワイプ', '跳ぶ'], ['下へスワイプ', '伏せて転がる']]
     : [['A D / ← →', '列を移る。角と分かれ道で曲がる'], ['スペース', '跳ぶ'], ['S / W', '伏せて転がる']];
-  rows.push(['青い光　横薙ぎ', '伏せる'], ['黄の光　足払い', '跳ぶ'], ['赤い光　縦斬り', '緑に光る列へ'], ['縮む輪が重なった瞬間に押す', '見切り。斬り返して体力も戻る']);
+  rows.push(['高い刃　青い光', '伏せる'], ['低い刃　黄の光', '跳ぶ'], ['真上から　赤い光', '緑に光る列へ'], ['敵が振り始めた瞬間に押す', '見切り。斬り返して体力も戻る']);
   const vol = el('input', { type: 'range', min: '0', max: '1', step: '0.05', 'aria-label': '音量' }) as HTMLInputElement;
   vol.value = String(save.volume);
   vol.addEventListener('input', () => { save.volume = Number(vol.value); sound.volume = save.volume; persist(); });
