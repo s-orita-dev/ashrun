@@ -1,4 +1,4 @@
-name: 検査
+name: 検査と公開
 on:
   push:
     branches: [main]
@@ -17,3 +17,23 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+  # 検査に通った版だけを、遊べるページとして公開する
+  deploy:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
