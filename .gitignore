@@ -1,0 +1,6 @@
+node_modules/
+dist/
+shots/
+src/ui/font.css
+*.log
+.DS_Store

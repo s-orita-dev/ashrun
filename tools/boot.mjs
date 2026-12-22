@@ -1,0 +1,20 @@
+// 完成版(dist/index.html)を開いてから題字が出るまでの時間と、その内訳を測る。
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+const html = readFileSync('dist/index.html');
+const srv = createServer((_q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(html); }).listen(5207);
+const b = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const cx = await b.newContext({ viewport: { width: 1280, height: 720 } }), p = await cx.newPage(), cdp = await cx.newCDPSession(p);
+await cdp.send('Profiler.enable'); await cdp.send('Profiler.start');
+const t = Date.now();
+await p.goto('http://localhost:5207/');
+await p.waitForSelector('#title.on', { timeout: 30000 });
+console.log('題字まで', Date.now() - t, 'ms');
+const { profile } = await cdp.send('Profiler.stop');
+const self = new Map(); profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + profile.timeDeltas[i] / 1000));
+const node = new Map(profile.nodes.map((n) => [n.id, n])), sum = {};
+const walk = (id, path) => { const n = node.get(id), f = `${n.callFrame.functionName || '?'}:${n.callFrame.columnNumber}`; let t = self.get(id) ?? 0; for (const c of n.children ?? []) t += walk(c, [...path, f]); if (!path.includes(f)) sum[f] = (sum[f] ?? 0) + t; return t; };
+walk(profile.nodes[0].id, []);
+console.log(Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 32).map(([k, v]) => `${Math.round(v)} ${k}`).join('\n'));
+await b.close(); srv.close();
